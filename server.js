@@ -18,7 +18,7 @@ const txt = (s, n) => String(s === undefined || s === null ? '' : s).replace(/[<
 const num = (x, a, b) => Math.max(a, Math.min(b, Math.floor(+x) || 0));
 function list() {
   const out = [];
-  for (const [code, r] of rooms) if (r.info && r.info.pub && open(r.host)) out.push({ code, v: r.v, name: r.info.name, map: r.info.map, mode: r.info.mode, size: r.info.size, live: r.info.live, players: r.clients.size + 1, max: r.info.max });
+  for (const [code, r] of rooms) if (r.info && r.info.pub && open(r.host)) out.push({ code, v: r.v, name: r.info.name, map: r.info.map, mode: r.info.mode, size: r.info.size, live: r.info.live, st: r.info.st, left: Math.max(0, r.info.left - Math.round((Date.now() - r.info.at) / 1000)), sc: r.info.sc, players: r.clients.size + 1, max: r.info.max });
   return out.sort((a, b) => (a.players >= a.max) - (b.players >= b.max) || b.players - a.players).slice(0, 60);
 }
 const server = http.createServer((req, res) => {
@@ -61,11 +61,15 @@ function hostRoom(ws, v) {
     const d = buf.toString(); if (d === 'PING') return;
     const i = d.indexOf('|'); if (i < 1) return;
     const to = d.slice(0, i), body = d.slice(i + 1);
-    if (to === 'A') for (const c of room.clients.values()) say(c, body);
+    if (to === 'A') {
+      for (const c of room.clients.values()) say(c, body);
+      if (body === '{"t":"bye"}') { rooms.delete(code); ws.close(); } // хост вышел: комнаты больше нет
+    }
     else if (to === 'INFO') {
       try {
         const o = JSON.parse(body.slice(0, 600));
-        room.info = { pub: !!o.pub, name: txt(o.name, 16) || 'Игрок', map: txt(o.map, 24), mode: o.mode === 'bomb' ? 'bomb' : 'tdm', size: num(o.size, 1, 10), max: num(o.max, 2, MAX_PLAYERS + 1), live: !!o.live };
+        room.info = { pub: !!o.pub, name: txt(o.name, 16) || 'Игрок', map: txt(o.map, 24), mode: o.mode === 'bomb' ? 'bomb' : 'tdm', size: num(o.size, 1, 10), max: num(o.max, 2, MAX_PLAYERS + 1), live: !!o.live,
+          st: ['wait', 'load', 'warm', 'live', 'over'].includes(o.st) ? o.st : '', left: num(o.left, 0, 600), at: Date.now(), sc: Array.isArray(o.sc) ? [num(o.sc[0], 0, 99), num(o.sc[1], 0, 99)] : [0, 0] };
       } catch (e) {}
     }
     else if (to === 'KICK') { const c = room.clients.get(+body); if (c) bye(c, { t: 'kick' }); }
@@ -85,6 +89,7 @@ function joinRoom(ws, v, code, ip) {
     if (!ok() || buf.length > 16384) return;
     const d = buf.toString(); if (d === 'PING' || d[0] !== '{') return;
     say(room.host, id + '|' + d);
+    if (d === '{"t":"leave"}') { room.clients.delete(id); ws.close(); } // место сразу свободно
   });
   ws.on('close', () => { if (room.clients.delete(id)) say(room.host, id + '|LEAVE'); });
 }
